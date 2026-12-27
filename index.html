@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="author" content="TaiOne">
+  <meta name="theme-color" content="#f5f3ec">
+  <meta name="description" content="Indonesian domestic courier volumetric weight calculator (JNE, J&amp;T Express, Pos Indonesia) — L×W×H/6000 vs actual weight, 0.30 kg rounding tolerance, and packing kayu surcharge.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ID JNE/J&amp;T Vol Weight">
+  <meta property="og:description" content="Calculate JNE, J&amp;T, and Pos Indonesia volumetric weight (L×W×H/6000), 0.30 kg rounding tolerance, and packing kayu surcharge offline.">
+  <title>ID JNE/J&amp;T Vol Weight</title>
+  <!-- web:head -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/app-192.png">
+  <link rel="apple-touch-icon" href="./icons/app-180.png">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./version.js"></script>
+  <script defer src="./locales.js"></script>
+  <script defer src="./calc.js"></script>
+  <script defer src="./app.js"></script>
+  <script defer src="./site.js"></script>
+  <script defer src="./download.js"></script>
+  <script defer src="./versions.js"></script>
+  <!-- /web:head -->
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <div class="brand">
+        <div class="title-row">
+          <strong id="appTitle">ID JNE/J&amp;T Vol Weight</strong>
+          <span class="region-badge" data-text="regionBadge">ID Only</span>
+        </div>
+        <span class="ver-wrap" dir="ltr">
+          <small id="version"></small>
+          <small class="beta-tag">· Beta</small>
+          <small class="byline">by TaiOne</small>
+        </span>
+      </div>
+      <div class="top-actions">
+        <select id="language" aria-label="Language"></select>
+        <button id="help" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
+      </div>
+    </header>
+
+    <section class="card hero-card" aria-live="polite">
+      <div class="hero-head">
+        <span class="label" data-text="heroLabel">Chargeable weight</span>
+        <span id="statusPill" class="status-pill" data-winner="volumetric">Volumetric wins</span>
+      </div>
+      <div class="hero-metric">
+        <output id="billableKg" dir="ltr">3 kg</output>
+        <span id="exactNote" class="sub-metric num"></span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="compareSvg" viewBox="0 0 600 84" role="img" aria-label="Volumetric vs actual weight comparison"></svg>
+      </div>
+      <p id="tipBox" class="tip-box"></p>
+      <div class="hero-foot">
+        <span id="estCostLabel" class="muted" data-text="estCostLabel">Est. shipping</span>
+        <strong id="estCostValue" class="num" dir="ltr">Rp 30.000</strong>
+      </div>
+    </section>
+
+    <section class="card controls-card">
+      <div class="field">
+        <span class="label" data-text="courierLabel">Courier &amp; divisor</span>
+        <div class="courier-grid" role="group">
+          <button type="button" class="seg-btn" data-courier="jne">
+            <strong data-text="courierJne">JNE Reg / YES</strong>
+            <small data-text="courierJneSub">÷ 6000 · ±0.3 kg</small>
+          </button>
+          <button type="button" class="seg-btn" data-courier="jnt">
+            <strong data-text="courierJnt">J&amp;T Express</strong>
+            <small data-text="courierJntSub">÷ 6000 · ±0.3 kg</small>
+          </button>
+          <button type="button" class="seg-btn" data-courier="pos">
+            <strong data-text="courierPos">Pos Indonesia</strong>
+            <small data-text="courierPosSub">÷ 6000 · ±0.3 kg</small>
+          </button>
+          <button type="button" class="seg-btn" data-courier="cargo">
+            <strong data-text="courierCargo">JTR / Cargo</strong>
+            <small data-text="courierCargoSub">÷ 4000 · ±0.3 kg</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <span class="label" data-text="dimsLabel">Box dimensions (cm)</span>
+          <div class="preset-row" role="group" aria-label="Box presets">
+            <button type="button" class="pill-sm" data-box="20x15x10">20×15×10</button>
+            <button type="button" class="pill-sm" data-box="35x25x20">35×25×20</button>
+            <button type="button" class="pill-sm" data-box="45x35x30">45×35×30</button>
+          </div>
+        </div>
+        <div class="dims-grid">
+          <div class="dim-cell">
+            <label for="lenCm" class="muted" data-text="lenLabel">L (cm)</label>
+            <input id="lenCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="35">
+          </div>
+          <div class="dim-cell">
+            <label for="widCm" class="muted" data-text="widLabel">W (cm)</label>
+            <input id="widCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="25">
+          </div>
+          <div class="dim-cell">
+            <label for="heiCm" class="muted" data-text="heiLabel">H (cm)</label>
+            <input id="heiCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="20">
+          </div>
+        </div>
+      </div>
+
+      <div class="num-grid">
+        <div class="field">
+          <label for="actualKg" class="label" data-text="actualLabel">Actual weight (kg)</label>
+          <div class="stepper">
+            <button id="actDown" type="button" aria-label="-0.5 kg">−0.5</button>
+            <input id="actualKg" type="number" inputmode="decimal" min="0.1" max="1000" step="0.1" value="1.5">
+            <button id="actUp" type="button" aria-label="+0.5 kg">+0.5</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="ratePerKg" class="label" data-text="rateLabel">Rate / kg (IDR)</label>
+          <div class="stepper">
+            <button id="rateDown" type="button" aria-label="-5000">−5k</button>
+            <input id="ratePerKg" type="number" inputmode="numeric" min="0" max="5000000" step="1000" value="10000">
+            <button id="rateUp" type="button" aria-label="+5000">+5k</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="label" data-text="packingLabel">Packing mode</span>
+        <div class="mode-row" role="group">
+          <button type="button" class="mode-btn" data-kayu="false" data-text="packingStd">Standard (Bubble / Poly)</button>
+          <button type="button" class="mode-btn" data-kayu="true" data-text="packingKayu">Packing Kayu (Wooden Crate)</button>
+        </div>
+      </div>
+
+      <div class="breakdown-grid">
+        <div class="bd-cell">
+          <span data-text="bdVol">Volumetric</span>
+          <strong id="bdVol" class="num" dir="ltr">0.00 kg</strong>
+        </div>
+        <div class="bd-cell">
+          <span data-text="bdActual">Actual</span>
+          <strong id="bdActual" class="num" dir="ltr">0.00 kg</strong>
+        </div>
+        <div class="bd-cell">
+          <span data-text="bdBase">Base rounded</span>
+          <strong id="bdBase" class="num" dir="ltr">0 kg</strong>
+        </div>
+        <div class="bd-cell">
+          <span data-text="bdFinal">Final billable</span>
+          <strong id="bdFinal" class="num accent-text" dir="ltr">0 kg</strong>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button id="copySummary" type="button" class="btn-secondary">
+          <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span data-text="copySummary">Copy summary</span>
+        </button>
+        <button id="resetBtn" type="button" class="btn-ghost" data-text="reset">Reset</button>
+      </div>
+      <p id="disclaimerShort" class="disclaimer" data-text="disclaimerShort"></p>
+    </section>
+  </main>
+
+  <dialog aria-labelledby="guide">
+    <form method="dialog">
+      <h2 id="guide" data-text="help">Help &amp; Courier Rules</h2>
+      <button id="close" aria-label="Close">×</button>
+    </form>
+
+    <button id="share" type="button" data-text="share">Share</button>
+
+    <section class="help-section">
+      <h3 data-text="roundingHeading">Rounding Tolerance Rule</h3>
+      <div class="rule-list" role="group">
+        <button type="button" class="rule-btn" data-rounding="0.3" data-text="roundingTol30">0.30 kg Tolerance</button>
+        <button type="button" class="rule-btn" data-rounding="0" data-text="roundingStrict">Strict Ceil</button>
+      </div>
+      <p data-text="roundingNote"></p>
+    </section>
+
+    <section class="help-section">
+      <h3 data-text="kayuHeading">Packing Kayu Calculation Method</h3>
+      <div class="rule-list" role="group">
+        <button type="button" class="rule-btn" data-kayu-method="auto" data-text="kayuAuto">Courier Default</button>
+        <button type="button" class="rule-btn" data-kayu-method="double" data-text="kayuDouble">2× Multiplier</button>
+        <button type="button" class="rule-btn" data-kayu-method="crate" data-text="kayuCrate">Crate Margin</button>
+      </div>
+      <p data-text="kayuNote"></p>
+    </section>
+
+    <section class="help-section">
+      <h3 data-text="regionHeading">Applicable Region &amp; Disclaimer</h3>
+      <p data-text="regionNotice"></p>
+    </section>
+
+    <!-- web:install -->
+    <button id="update" type="button" data-text="checkUpdate" hidden>Check for updates and install</button>
+    <p data-text="browserUpdates"></p>
+    <span id="updateStatus" role="status"></span>
+    <a id="offline" href="./offline.html" download="id-jne-vol.html">
+      <span data-text="download">Download offline HTML</span> <small dir="ltr">Ctrl+S · ⌘S</small>
+    </a>
+    <p data-text="downloadHelp"></p>
+    <details id="versions">
+      <summary data-text="pastTitle">Version history</summary>
+      <div class="current-version"><span data-text="pastCurrent">Current version</span> <bdi id="activeVersion" dir="ltr"></bdi></div>
+      <p data-text="pastHint"></p>
+      <p id="versionNotice" role="status" hidden></p>
+      <ul id="pastVersions"></ul>
+      <button id="allVersions" type="button" data-text="pastAll" hidden>Show all versions</button>
+    </details>
+    <h3>iPhone / iPad</h3>
+    <p data-text="installApple"></p>
+    <h3>Android</h3>
+    <p data-text="installAndroid"></p>
+    <!-- /web:install -->
+
+    <footer>
+      <p data-text="author"></p>
+      <div class="footer-links">
+        <a id="moreApps" href="https://peterkuo.github.io/webApps/" target="_blank" rel="noopener noreferrer" data-text="moreApps">More apps by TaiOne ↗</a>
+        <a id="feedback" href="https://peterkuo.github.io/webApps/feedback/?app=id-jne-vol&amp;lang=en" target="_blank" rel="noopener noreferrer" data-text="feedback">Report issue / suggestion / wish</a>
+        <a href="./LICENSE" dir="ltr">© 2026 TaiOne · MIT License</a>
+      </div>
+    </footer>
+  </dialog>
+
+  <div id="toast" popover="manual" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button id="undoBtn" type="button" hidden data-text="undo">Undo</button>
+  </div>
+</body>
+</html>
