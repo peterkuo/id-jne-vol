@@ -43,3 +43,11 @@ node C:\projects\webApp\webapp-kit\tools\stability-smoke.mjs id-jne-vol
 ## 已知限制與下一步
 - 各門市或電商平台合作折扣之 Packing Kayu 實際量測標準略有差異，本試算以公開 SOP 基準供比對參考。
 - 待 GH 發布員建倉推送後，轉正（移除 `Beta`）前可補齊 5 角色黑盒假人驗貨（Persona QA）與實機 Safari / Chrome 安裝測試。
+
+## GitHub 發布紀錄（GH 發布員）
+- **發布時間**：2026-12-27T02:02:04.882Z
+- **GitHub 儲存庫**：https://github.com/peterkuo/id-jne-vol（Public，分支 `main`）
+- **Pages 來源**：`main` 根目錄（`/`）
+- **正式網址**：https://peterkuo.github.io/id-jne-vol/
+- **發布版號**：v001
+- **公關佇列**：已透過 `publish-app.mjs id-jne-vol --sync --queue` 投遞至 `webApps` 待合批收錄。
