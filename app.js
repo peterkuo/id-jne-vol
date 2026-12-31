@@ -2,7 +2,8 @@
 
 const el = id => document.getElementById(id);
 const storageKey = 'id-jne-vol.language';
-const stateKey = 'id-jne-vol.state.v1';
+const legacyStateKey = 'id-jne-vol.state.v1';
+const stateKey = 'id-jne-vol.state.v2';
 const language = el('language');
 const dialog = document.querySelector('dialog');
 const toast = el('toast');
@@ -10,7 +11,7 @@ const toastText = el('toastText');
 const undoBtn = el('undoBtn');
 
 const DEFAULT_STATE = Object.freeze({
-  schemaVersion: 1,
+  schemaVersion: 2,
   courier: 'jne',
   lengthCm: 35,
   widthCm: 25,
@@ -18,12 +19,32 @@ const DEFAULT_STATE = Object.freeze({
   actualKg: 1.5,
   ratePerKg: 10000,
   packingKayu: false,
-  tolerance: 0.3,
+  toleranceMode: 'auto',
   kayuMethod: 'auto'
 });
 
-let state = loadState();
+const safeStorage = CalculatorKit.createRevisionSafeStorage({
+  appId: 'id-jne-vol',
+  legacyKey: legacyStateKey,
+  v2Key: stateKey,
+  targetSchemaVersion: 2,
+  defaultState: DEFAULT_STATE,
+  validateV2: isValidV2State,
+  transformV1ToV2: migrateLegacyV1ToV2,
+  projectV2ToV1: projectV2ToV1
+});
+
+const loaded = safeStorage.load();
+let state = normalizeConfig(loaded.state);
+let rawDraft = {
+  lengthCm: String(state.lengthCm),
+  widthCm: String(state.widthCm),
+  heightCm: String(state.heightCm),
+  actualKg: String(state.actualKg),
+  ratePerKg: String(state.ratePerKg)
+};
 let lastUndoSnapshot = null;
+let storageConflictActive = false;
 let toastTimer = 0;
 
 function showToast(message, options = {}) {
@@ -52,24 +73,23 @@ function showToast(message, options = {}) {
   }, durationMs);
 }
 
-function loadState() {
-  try {
-    const raw = localStorage.getItem(stateKey);
-    if (!raw) return normalizeConfig(DEFAULT_STATE);
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return normalizeConfig(DEFAULT_STATE);
-    return normalizeConfig(parsed);
-  } catch {
-    return normalizeConfig(DEFAULT_STATE);
-  }
-}
-
-function saveState() {
-  try {
-    localStorage.setItem(stateKey, JSON.stringify({ ...state, schemaVersion: 1 }));
-  } catch {
-    // Ignore storage quota or private mode restrictions cleanly.
-  }
+function persistState() {
+  const payload = {
+    schemaVersion: 2,
+    courier: state.courier,
+    lengthCm: state.lengthCm,
+    widthCm: state.widthCm,
+    heightCm: state.heightCm,
+    actualKg: state.actualKg,
+    ratePerKg: state.ratePerKg,
+    packingKayu: state.packingKayu,
+    toleranceMode: state.toleranceMode,
+    kayuMethod: state.kayuMethod
+  };
+  const saved = safeStorage.save(payload);
+  storageConflictActive = Boolean(saved && saved.conflict);
+  const conflictBar = el('conflictBar');
+  if (conflictBar) conflictBar.hidden = !storageConflictActive;
 }
 
 let choice = matchLanguage(new URLSearchParams(location.search).get('lang'));
@@ -82,12 +102,34 @@ function currentLang() {
   return choice || detectLanguage(navigator.languages, navigator.language);
 }
 
-function formatKg(val, decimals = 2) {
-  return Number(val).toFixed(decimals);
+function formatDecimal(val, decimals = 2, code = currentLang()) {
+  const s = Number(val).toFixed(decimals);
+  return code === 'id' ? s.replace('.', ',') : s;
+}
+
+function formatKg(val, decimals = 2, code = currentLang()) {
+  return formatDecimal(val, decimals, code);
+}
+
+function formatSmartKg(val, code = currentLang()) {
+  const n = Number(val);
+  const needs3 = Math.abs(n * 100 - Math.round(n * 100)) > 1e-6;
+  return formatDecimal(n, needs3 ? 3 : 2, code);
+}
+
+function formatTrimCm(val, code = currentLang()) {
+  const s = String(val);
+  return code === 'id' ? s.replace('.', ',') : s;
 }
 
 function formatIdr(amount) {
-  return 'Rp ' + Math.round(amount).toLocaleString('id-ID');
+  return CalculatorKit.formatMinorCurrencyBigInt(amount, {
+    digits: 0,
+    decimal: ',',
+    group: '.',
+    symbol: 'Rp',
+    space: ' '
+  });
 }
 
 function svgEl(tag, attrs = {}, text = '') {
@@ -97,83 +139,106 @@ function svgEl(tag, attrs = {}, text = '') {
   return node;
 }
 
-function renderComparisonSvg(res, t) {
+function renderComparisonSvg(res, t, code) {
   const svg = el('compareSvg');
   if (!svg) return;
-  const W = 600;
-  const padL = 94;
-  const padR = 76;
+  const W = 420;
+  const padL = 104;
+  const padR = 82;
   const barW = W - padL - padR;
-  const maxVal = Math.max(res.baseVolumetricKg, res.baseActualKg, res.baseRoundedKg, 1) * 1.12;
+  const maxVal = Math.max(res.baseVolumetricKg, res.baseActualKg, res.baseRoundedKg, 1) * 1.14;
   const scaleX = v => Math.max(4, Math.min(barW, (v / maxVal) * barW));
 
   const nodes = [];
   const rows = [
-    { label: t.bdVol, val: res.baseVolumetricKg, y: 16, fill: res.baseWinner === 'volumetric' ? '#9a5b13' : '#9ca39b' },
-    { label: t.bdActual, val: res.baseActualKg, y: 48, fill: res.baseWinner === 'actual' ? '#2f5746' : '#9ca39b' }
+    { label: code === 'id' ? 'Volume' : t.bdVol, val: res.baseVolumetricKg, y: 26, fill: res.baseWinner === 'volumetric' ? '#9a5b13' : '#9ca39b' },
+    { label: code === 'id' ? 'Aktual' : t.bdActual, val: res.baseActualKg, y: 60, fill: res.baseWinner === 'actual' ? '#2f5746' : '#9ca39b' }
   ];
 
-  // Threshold marker for base rounded tier (e.g. floor + tolerance)
   const ceilTier = res.baseRoundedKg;
-  const markerVal = res.config.tolerance > 0 ? Math.floor(res.baseWinningRawKg) + res.config.tolerance : Math.ceil(res.baseWinningRawKg);
-  if (markerVal > 0 && markerVal <= maxVal) {
+  const markerVal = res.effectiveTolMode === 'strict'
+    ? Math.ceil(res.baseWinningRawKg)
+    : Math.floor(res.baseWinningRawKg) + 0.3;
+  if (markerVal > 0 && markerVal <= maxVal && res.effectiveTolMode !== 'strict') {
     const mx = padL + scaleX(markerVal);
     nodes.push(svgEl('line', {
-      x1: mx, y1: 8, x2: mx, y2: 74,
-      stroke: '#252f28', 'stroke-width': 1.2, 'stroke-dasharray': '3 3', 'stroke-opacity': 0.45
+      x1: mx, y1: 18, x2: mx, y2: 88,
+      stroke: '#252f28', 'stroke-width': 1.4, 'stroke-dasharray': '3 3', 'stroke-opacity': 0.5
     }));
+    const tolTag = res.effectiveTolMode === 'lt300'
+      ? (code === 'id' ? '<0,3' : '<0.3')
+      : (code === 'id' ? '≤0,3' : '≤0.3');
+    nodes.push(svgEl('text', {
+      x: Math.max(padL + 16, Math.min(padL + barW - 18, mx)), y: 103,
+      'text-anchor': 'middle', fill: '#5b665e', 'font-size': 12, 'font-weight': 600
+    }, tolTag));
   }
 
   for (const r of rows) {
     nodes.push(svgEl('text', {
-      x: padL - 8, y: r.y + 15,
-      'text-anchor': 'end', fill: '#5b665e', 'font-size': 12, 'font-weight': 600
+      x: padL - 8, y: r.y + 17,
+      'text-anchor': 'end', fill: '#5b665e', 'font-size': 15, 'font-weight': 600
     }, r.label));
     nodes.push(svgEl('rect', {
-      x: padL, y: r.y, width: barW, height: 20, rx: 6, fill: '#ebe8dd'
+      x: padL, y: r.y, width: barW, height: 22, rx: 6, fill: '#ebe8dd'
     }));
     nodes.push(svgEl('rect', {
-      x: padL, y: r.y, width: scaleX(r.val).toFixed(1), height: 20, rx: 6, fill: r.fill
+      x: padL, y: r.y, width: scaleX(r.val).toFixed(1), height: 22, rx: 6, fill: r.fill
     }));
     nodes.push(svgEl('text', {
-      x: padL + barW + 8, y: r.y + 15,
-      'text-anchor': 'start', fill: '#252f28', 'font-size': 12, 'font-weight': 700
-    }, formatKg(r.val, 2) + ' kg'));
+      x: padL + barW + 8, y: r.y + 17,
+      'text-anchor': 'start', fill: '#252f28', 'font-size': 15, 'font-weight': 700
+    }, formatKg(r.val, 2, code) + '\u00a0kg'));
   }
 
   if (ceilTier > 0 && ceilTier <= maxVal) {
     const cx = padL + scaleX(ceilTier);
     nodes.push(svgEl('line', {
-      x1: cx, y1: 8, x2: cx, y2: 74,
-      stroke: '#2f5746', 'stroke-width': 1.5, 'stroke-opacity': 0.35
+      x1: cx, y1: 18, x2: cx, y2: 88,
+      stroke: '#2f5746', 'stroke-width': 1.8, 'stroke-opacity': 0.48
     }));
+    nodes.push(svgEl('text', {
+      x: Math.min(W - 4, cx + 10), y: 14,
+      'text-anchor': 'end', fill: '#2f5746', 'font-size': 12, 'font-weight': 700
+    }, ceilTier + '\u00a0kg'));
   }
 
   svg.replaceChildren(...nodes);
 }
 
-function buildTipText(res, t) {
-  if (res.config.tolerance === 0) return t.tipStrict;
-  const tolStr = formatKg(res.config.tolerance, 2);
+function buildTipText(res, t, code) {
+  if (res.effectiveTolMode === 'strict') return t.tipStrict;
+  const isLt = res.effectiveTolMode === 'lt300';
+  const num30 = code === 'id' ? '0,30' : '0.30';
+  const tolStr = isLt ? `< ${num30}` : `≤ ${num30}`;
+  const bufStr = isLt ? formatKg(res.bufferKg, 3, code) : formatSmartKg(res.bufferKg, code);
   if (res.roundingStatus === 'min') {
-    return t.tipMin.replace('{buf}', formatKg(res.bufferKg, 2));
+    return t.tipMin
+      .replace('{min}', String(res.minKg))
+      .replace('{next}', String(res.minKg + 1))
+      .replace('{buf}', bufStr);
   }
   if (res.roundingStatus === 'exact') {
-    return t.tipExact.replace('{buf}', formatKg(res.bufferKg, 2));
+    return t.tipExact
+      .replace('{tol}', tolStr)
+      .replace('{buf}', bufStr);
   }
   if (res.roundingStatus === 'rounded_down') {
     return t.tipSaved
       .replace('{tol}', tolStr)
-      .replace('{buf}', formatKg(res.bufferKg, 2));
+      .replace('{buf}', bufStr);
   }
   if (res.trimCmHint > 0) {
     return t.tipTrim
-      .replace('{over}', formatKg(res.overTolKg, 2))
-      .replace('{tol}', tolStr)
-      .replace('{cm}', String(res.trimCmHint));
+      .replace('{over}', formatSmartKg(res.overTolKg, code))
+      .replace('{cm}', formatTrimCm(res.trimCmHint, code))
+      .replace('{next}', String(res.baseRoundedKg - 1));
+  }
+  if (isLt && res.overTolKg === 0) {
+    return t.tipOverAtCliff.replace('{base}', String(res.baseRoundedKg));
   }
   return t.tipOver
-    .replace('{over}', formatKg(res.overTolKg, 2))
+    .replace('{over}', formatSmartKg(res.overTolKg, code))
     .replace('{tol}', tolStr)
     .replace('{base}', String(res.baseRoundedKg));
 }
@@ -206,18 +271,119 @@ function translate() {
   render();
 }
 
+const INPUT_ID_MAP = {
+  lengthCm: 'lenCm',
+  widthCm: 'widCm',
+  heightCm: 'heiCm',
+  actualKg: 'actualKg',
+  ratePerKg: 'ratePerKg'
+};
+
+function clearInvalidMarks() {
+  for (const domId of Object.values(INPUT_ID_MAP)) {
+    const node = el(domId);
+    if (node) node.removeAttribute('aria-invalid');
+  }
+  const fe = el('fieldError');
+  if (fe) { fe.hidden = true; fe.textContent = ''; }
+}
+
+function showRetractedState(errorField, t) {
+  clearInvalidMarks();
+  const domId = INPUT_ID_MAP[errorField];
+  if (domId && el(domId)) el(domId).setAttribute('aria-invalid', 'true');
+  const fe = el('fieldError');
+  if (fe) {
+    fe.hidden = false;
+    fe.textContent = errorField === 'actualKg'
+      ? t.fieldErrorActual
+      : errorField === 'ratePerKg'
+        ? t.fieldErrorRate
+        : t.fieldErrorLen;
+  }
+  const pill = el('statusPill');
+  pill.dataset.winner = 'invalid';
+  pill.textContent = t.statusInvalid;
+  CalculatorKit.retractDerivedOutputs([
+    'billableKg', 'estCostValue', 'bdVol', 'bdActual', 'bdBase', 'bdFinal'
+  ]);
+  const exactNote = el('exactNote');
+  if (exactNote) exactNote.textContent = '';
+  const svg = el('compareSvg');
+  if (svg) svg.replaceChildren();
+  const svgWrap = svg?.closest('.svg-wrap');
+  if (svgWrap) svgWrap.hidden = true;
+  el('tipBox').textContent = t.tipInvalid;
+  el('kayuFloorNote').hidden = true;
+  el('surchargeNote').hidden = true;
+  el('crateRefNote').hidden = true;
+  el('copySummary').disabled = true;
+}
+
 function render() {
   const code = currentLang();
   const t = messages[code];
-  const res = evaluateShipment(state);
-  state = res.config;
+
+  const strictCheck = evaluateShipmentStrict({
+    ...state,
+    lengthCm: rawDraft.lengthCm,
+    widthCm: rawDraft.widthCm,
+    heightCm: rawDraft.heightCm,
+    actualKg: rawDraft.actualKg,
+    ratePerKg: rawDraft.ratePerKg
+  });
+
+  const lawWarn = el('lawWarning');
+  if (lawWarn) {
+    const notice = strictCheck.reviewNotice || CalculatorKit.checkLawReviewDue(LAW_META);
+    lawWarn.hidden = !notice?.due;
+  }
+
+  // Update pressed buttons even during retracted draft state
+  for (const btn of document.querySelectorAll('[data-courier]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.courier === state.courier));
+  }
+  for (const btn of document.querySelectorAll('[data-kayu]')) {
+    btn.setAttribute('aria-pressed', String((btn.dataset.kayu === 'true') === state.packingKayu));
+  }
+  for (const btn of document.querySelectorAll('[data-rounding]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.rounding === state.toleranceMode));
+  }
+  for (const btn of document.querySelectorAll('[data-kayu-method]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.kayuMethod === state.kayuMethod));
+  }
+  const activeBox = `${state.lengthCm}x${state.widthCm}x${state.heightCm}`;
+  for (const btn of document.querySelectorAll('[data-box]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.box === activeBox));
+  }
+
+  if (!strictCheck.ok) {
+    showRetractedState(strictCheck.errorField, t);
+    return;
+  }
+
+  clearInvalidMarks();
+  const svgWrap = el('compareSvg')?.closest('.svg-wrap');
+  if (svgWrap) svgWrap.hidden = false;
+  el('copySummary').disabled = false;
+  const res = strictCheck.result;
+  state = { ...res.config };
 
   const pill = el('statusPill');
   if (state.packingKayu) {
     pill.dataset.winner = 'kayu';
-    pill.textContent = res.effectiveKayuMethod === 'double'
-      ? t.kayuFactor2x
-      : t.kayuFactorCrate.replace('{cm}', String(CRATE_MARGIN_CM)).replace('{kg}', String(CRATE_EXTRA_KG));
+    const m = res.effectiveKayuMethod;
+    if (m === 'double') {
+      pill.textContent = t.kayuFactor2x;
+    } else if (m === 'crate') {
+      pill.textContent = t.kayuFactorCrate.replace('{cm}', String(CRATE_MARGIN_CM)).replace('{kg}', String(CRATE_EXTRA_KG));
+    } else if (m === 'jnt30') {
+      const extra = Math.max(0, res.finalActualKg - res.baseActualKg);
+      pill.textContent = t.kayuFactorJnt30.replace('{extra}', formatKg(extra, 2, code));
+    } else {
+      const pkLabel = m === 'jnePk1' ? 'PK1' : (m === 'jnePk2' ? 'PK2' : 'PK3');
+      pill.textContent = t.kayuFactorPk.replace('{pk}', pkLabel);
+    }
   } else {
     pill.dataset.winner = res.baseWinner;
     pill.textContent = res.baseWinner === 'volumetric'
@@ -231,34 +397,51 @@ function render() {
   el('exactNote').textContent = state.packingKayu
     ? t.exactCompareKayu.replace('{base}', String(res.baseRoundedKg)).replace('{final}', String(res.finalRoundedKg))
     : t.exactCompare
-        .replace('{vol}', formatKg(res.baseVolumetricKg, 2))
-        .replace('{act}', formatKg(res.baseActualKg, 2))
+        .replace('{vol}', formatKg(res.baseVolumetricKg, 2, code))
+        .replace('{act}', formatKg(res.baseActualKg, 2, code))
         .replace('{div}', String(res.divisor));
 
-  el('tipBox').textContent = buildTipText(res, t);
-  el('estCostValue').textContent = state.ratePerKg > 0 ? formatIdr(res.finalCost) : t.estCostNone;
+  const chartBaseTag = el('chartBaseTag');
+  if (chartBaseTag) chartBaseTag.hidden = !state.packingKayu;
 
-  el('bdVol').textContent = formatKg(res.baseVolumetricKg, 2) + ' ' + t.kgUnit;
-  el('bdActual').textContent = formatKg(res.baseActualKg, 2) + ' ' + t.kgUnit;
+  el('tipBox').textContent = buildTipText(res, t, code);
+  el('estCostValue').textContent = state.ratePerKg > 0 ? formatIdr(res.finalCostBigInt) : t.estCostNone;
+
+  const floorNote = el('kayuFloorNote');
+  if (res.kayuFloorTriggered) {
+    floorNote.hidden = false;
+    floorNote.textContent = t.kayuFloorNote
+      .replace('{base}', String(res.baseRoundedKg))
+      .replace('{final}', String(res.finalRoundedKg));
+  } else {
+    floorNote.hidden = true;
+  }
+
+  const surchNote = el('surchargeNote');
+  if (res.handlingSurchargeStatus === 'applied') {
+    surchNote.hidden = false;
+    surchNote.textContent = t.surchargeApplied.replace('{fee}', formatIdr(res.handlingSurchargeIdr));
+  } else if (res.handlingSurchargeStatus === 'verify') {
+    surchNote.hidden = false;
+    surchNote.textContent = t.surchargeVerify;
+  } else {
+    surchNote.hidden = true;
+  }
+
+  const crateNote = el('crateRefNote');
+  if (state.packingKayu && (state.courier === 'jtr' || res.effectiveKayuMethod.startsWith('jnePk'))) {
+    crateNote.hidden = false;
+    crateNote.textContent = t.crateRefNote
+      .replace('{wood}', formatIdr(res.crateRefIdr))
+      .replace('{triplek}', formatIdr(res.triplekRefIdr));
+  } else {
+    crateNote.hidden = true;
+  }
+
+  el('bdVol').textContent = formatKg(res.baseVolumetricKg, 2, code) + ' ' + t.kgUnit;
+  el('bdActual').textContent = formatKg(res.baseActualKg, 2, code) + ' ' + t.kgUnit;
   el('bdBase').textContent = res.baseRoundedKg + ' ' + t.kgUnit;
   el('bdFinal').textContent = res.finalRoundedKg + ' ' + t.kgUnit;
-
-  for (const btn of document.querySelectorAll('[data-courier]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.courier === state.courier));
-  }
-  for (const btn of document.querySelectorAll('[data-kayu]')) {
-    btn.setAttribute('aria-pressed', String((btn.dataset.kayu === 'true') === state.packingKayu));
-  }
-  for (const btn of document.querySelectorAll('[data-rounding]')) {
-    btn.setAttribute('aria-pressed', String(Number(btn.dataset.rounding) === state.tolerance));
-  }
-  for (const btn of document.querySelectorAll('[data-kayu-method]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.kayuMethod === state.kayuMethod));
-  }
-  const activeBox = `${state.lengthCm}x${state.widthCm}x${state.heightCm}`;
-  for (const btn of document.querySelectorAll('[data-box]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.box === activeBox));
-  }
 
   for (const [id, val] of [
     ['lenCm', state.lengthCm],
@@ -271,7 +454,7 @@ function render() {
     if (input && document.activeElement !== input) input.value = String(val);
   }
 
-  renderComparisonSvg(res, t);
+  renderComparisonSvg(res, t, code);
 }
 
 language.onchange = () => {
@@ -291,9 +474,30 @@ language.onchange = () => {
 window.addEventListener('languagechange', () => { if (!choice) translate(); });
 el('help').onclick = () => dialog.showModal();
 
+const reloadLatestBtn = el('reloadLatest');
+if (reloadLatestBtn) {
+  reloadLatestBtn.onclick = () => {
+    const refreshed = safeStorage.reloadFromExternal();
+    state = normalizeConfig(refreshed.state);
+    rawDraft = {
+      lengthCm: String(state.lengthCm),
+      widthCm: String(state.widthCm),
+      heightCm: String(state.heightCm),
+      actualKg: String(state.actualKg),
+      ratePerKg: String(state.ratePerKg)
+    };
+    storageConflictActive = false;
+    el('conflictBar').hidden = true;
+    render();
+  };
+}
+
 function patchState(patch) {
   state = normalizeConfig({ ...state, ...patch });
-  saveState();
+  for (const key of ['lengthCm', 'widthCm', 'heightCm', 'actualKg', 'ratePerKg']) {
+    if (Object.hasOwn(patch, key)) rawDraft[key] = String(state[key]);
+  }
+  persistState();
   render();
 }
 
@@ -304,7 +508,7 @@ for (const btn of document.querySelectorAll('[data-kayu]')) {
   btn.onclick = () => patchState({ packingKayu: btn.dataset.kayu === 'true' });
 }
 for (const btn of document.querySelectorAll('[data-rounding]')) {
-  btn.onclick = () => patchState({ tolerance: Number(btn.dataset.rounding) });
+  btn.onclick = () => patchState({ toleranceMode: btn.dataset.rounding });
 }
 for (const btn of document.querySelectorAll('[data-kayu-method]')) {
   btn.onclick = () => patchState({ kayuMethod: btn.dataset.kayuMethod });
@@ -316,23 +520,28 @@ for (const btn of document.querySelectorAll('[data-box]')) {
   };
 }
 
-for (const [id, key, min] of [
-  ['lenCm', 'lengthCm', 1],
-  ['widCm', 'widthCm', 1],
-  ['heiCm', 'heightCm', 1],
-  ['actualKg', 'actualKg', 0.1],
-  ['ratePerKg', 'ratePerKg', 0]
-]) {
+for (const [id, key] of Object.entries(INPUT_ID_MAP).map(([k, d]) => [d, k])) {
   const input = el(id);
   input.oninput = () => {
-    const v = Number(input.value);
-    if (Number.isFinite(v) && v >= min) patchState({ [key]: v });
+    rawDraft[key] = input.value;
+    const probe = evaluateShipmentStrict({ ...state, ...rawDraft });
+    if (probe.ok) {
+      state = { ...probe.result.config };
+      persistState();
+    }
+    render();
   };
-  input.onblur = () => { input.value = String(state[key]); };
+  input.onblur = () => {
+    // Keep invalid input visible if user intentionally left an error, or leave clean valid text
+    if (evaluateShipmentStrict({ ...state, ...rawDraft }).ok) {
+      rawDraft[key] = String(state[key]);
+      input.value = String(state[key]);
+    }
+  };
 }
 
-el('actDown').onclick = () => patchState({ actualKg: Math.max(0.1, +(state.actualKg - 0.5).toFixed(2)) });
-el('actUp').onclick = () => patchState({ actualKg: Math.min(1000, +(state.actualKg + 0.5).toFixed(2)) });
+el('actDown').onclick = () => patchState({ actualKg: Math.max(0.1, +(state.actualKg - 0.5).toFixed(3)) });
+el('actUp').onclick = () => patchState({ actualKg: Math.min(1000, +(state.actualKg + 0.5).toFixed(3)) });
 el('rateDown').onclick = () => patchState({ ratePerKg: Math.max(0, state.ratePerKg - 5000) });
 el('rateUp').onclick = () => patchState({ ratePerKg: Math.min(5000000, state.ratePerKg + 5000) });
 
@@ -362,22 +571,25 @@ async function copyTextWithFallback(text) {
 el('copySummary').onclick = async () => {
   const code = currentLang();
   const t = messages[code];
-  const res = evaluateShipment(state);
+  const probe = evaluateShipmentStrict({ ...state, ...rawDraft });
+  if (!probe.ok) return;
+  const res = probe.result;
   const courierNames = {
     jne: t.courierJne,
     jnt: t.courierJnt,
     pos: t.courierPos,
+    jtr: t.courierJtr,
     cargo: t.courierCargo
   };
-  const costPart = state.ratePerKg > 0 ? ` (${formatIdr(res.finalCost)})` : '';
+  const costPart = state.ratePerKg > 0 ? ` (${formatIdr(res.finalCostBigInt)})` : '';
   const text = t.summaryTemplate
     .replace('{courier}', courierNames[state.courier])
-    .replace('{l}', String(state.lengthCm))
-    .replace('{w}', String(state.widthCm))
-    .replace('{h}', String(state.heightCm))
+    .replace('{l}', formatTrimCm(state.lengthCm, code))
+    .replace('{w}', formatTrimCm(state.widthCm, code))
+    .replace('{h}', formatTrimCm(state.heightCm, code))
     .replace('{div}', String(res.divisor))
-    .replace('{vol}', formatKg(res.baseVolumetricKg, 2))
-    .replace('{act}', formatKg(res.baseActualKg, 2))
+    .replace('{vol}', formatKg(res.baseVolumetricKg, 2, code))
+    .replace('{act}', formatKg(res.baseActualKg, 2, code))
     .replace('{kayu}', state.packingKayu ? 'ON' : 'OFF')
     .replace('{final}', String(res.finalRoundedKg))
     .replace('{costPart}', costPart);
@@ -409,7 +621,14 @@ if (shareBtn) {
 el('resetBtn').onclick = () => {
   lastUndoSnapshot = { ...state };
   state = normalizeConfig(DEFAULT_STATE);
-  saveState();
+  rawDraft = {
+    lengthCm: String(state.lengthCm),
+    widthCm: String(state.widthCm),
+    heightCm: String(state.heightCm),
+    actualKg: String(state.actualKg),
+    ratePerKg: String(state.ratePerKg)
+  };
+  persistState();
   render();
   showToast(messages[currentLang()].resetDone, { durationMs: 4200, canUndo: true });
 };
@@ -418,7 +637,14 @@ undoBtn.onclick = () => {
   if (!lastUndoSnapshot) return;
   state = normalizeConfig(lastUndoSnapshot);
   lastUndoSnapshot = null;
-  saveState();
+  rawDraft = {
+    lengthCm: String(state.lengthCm),
+    widthCm: String(state.widthCm),
+    heightCm: String(state.heightCm),
+    actualKg: String(state.actualKg),
+    ratePerKg: String(state.ratePerKg)
+  };
+  persistState();
   render();
   clearTimeout(toastTimer);
   toast.classList.remove('show', 'has-action');
@@ -440,10 +666,10 @@ document.addEventListener('keydown', event => {
 });
 
 window.addEventListener('error', () => {
-  showToast('Unexpected error. Use Reset if display looks wrong.', { durationMs: 3000 });
+  showToast(messages[currentLang()].unexpectedError, { durationMs: 3000 });
 });
 window.addEventListener('unhandledrejection', () => {
-  showToast('Unexpected error. Use Reset if display looks wrong.', { durationMs: 3000 });
+  showToast(messages[currentLang()].unexpectedError, { durationMs: 3000 });
 });
 
 translate();

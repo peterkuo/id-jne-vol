@@ -4,16 +4,15 @@
 
 A 100% client-side, offline-capable volumetric weight & packing kayu surcharge calculator for Indonesian domestic courier shipments (`ID` region only — JNE, J&T Express, Pos Indonesia, JTR/Cargo).
 
-> **Disclaimer**: For local estimation reference only — not official legal, tax, financial, or final carrier billing advice. Calculations model 2025–2026 Indonesian domestic courier formulas (`L×W×H/6000` and `/4000`), `0.30 kg` rounding tolerance, and packing kayu practices (`2×` multiplier or crating margin).
+> **Disclaimer**: For local estimation reference only — not official legal, tax, financial, or final carrier billing advice. Separates verified 2025–2026 carrier terms (**JNE JTR** `÷5000`, min `10 kg`, `<1.3/≥1.3 kg`, handling surcharges, `PK1–PK3 ÷6000`; **J&T Express** `÷6000`, wooden packing `Actual + max(3 kg, 30% × Actual)`; **Pos Indonesia** `÷6000`, `≤300 g` tolerance) from non-official proxies (`JNE Reg/YES ÷6000`, `Cargo ÷4000`, `2×`, `+8 cm / +2.5 kg`).
 
 ## Features
 
-- **Volumetric vs Actual Weight Comparison**: Instantly compares `(L × W × H) / divisor` against actual scale weight and computes the chargeable weight (`kg`) with an inline SVG comparison bar.
-- **Indonesian Rounding Tolerance (`0.30 kg`)**: Uses integer-gram math so exact boundaries like `1.30 kg` stay `1 kg` while `1.31 kg` rounds up to `2 kg`, plus a live buffer / box-trim tip to avoid paying an extra kg tier.
-- **Courier Presets**: One-tap switching between **JNE Reg / YES** (`÷ 6000`), **J&T Express** (`÷ 6000`), **Pos Indonesia** (`÷ 6000`), and **JTR / Cargo** (`÷ 4000`), plus **Strict Ceil** vs **0.30 kg Tolerance** in Help (`?`).
-- **Packing Kayu Surcharge**: Toggle between standard packaging and **Packing Kayu (Wooden Crate)** with courier-default or manual override (`2×` weight multiplier vs `+8 cm / +2.5 kg` crate margin) and optional Rp/kg cost estimate.
-- **100% Local & Offline**: All inputs and preferences stay in browser `localStorage`. Zero external runtime CDNs, zero data uploads.
-- **Languages**: Supports Bahasa Indonesia (`id`) and English (`en`) UI per `(A)`-class region-specific rules (`ID`).
+- **Exact BigInt Engine (`calculator-kit v1.1.0`)**: Runs volumetric vs actual weight comparisons, exact rational rounding boundaries, and IDR cost estimates in pure L1 BigInt arithmetic — zero floating-point drift.
+- **5 Separated Courier Presets**: **JNE Reg / YES** (`÷6000*`), **J&T Express** (`÷6000`, official `+30% / min 3 kg` wooden packing), **Pos Indonesia** (`÷6000`, `≤0.30 kg`), **JNE JTR** (`÷5000`, min `10 kg`, strict `<0.30 kg`, `PK1–PK3`, heavy handling surcharges), and **Cargo** (`÷4000*` proxy).
+- **Packing Kayu & Trim Hint**: Toggle standard vs wooden crate with courier defaults or manual overrides (`2×`, `+8 cm / +2.5 kg`, J&T `+30%`, JNE `PK1/PK2/PK3` with orientation-invariant dimension sorting and monotonicity floor). Box-trim tips are verified against full re-evaluation (actual weight, min tier, and packing mode).
+- **100% Local & Offline**: Non-destructive `state.v1` → `state.v2` migration with cross-tab conflict guard. Zero external runtime CDNs, zero data uploads.
+- **Languages**: Supports Bahasa Indonesia (`id`) and English (`en`) UI per `(A)`-class region-specific rules (`ID`), with consistent comma decimals in Indonesian mode.
 
 ## Page views
 

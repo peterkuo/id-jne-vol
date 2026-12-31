@@ -49,7 +49,7 @@ test('volumetric weight calculation, 0.30 kg IEEE-754 boundary, cargo divisor, a
   assert.equal(calc.roundCourierWeight(0.2, 0.3, 1), 1);
   assert.equal(calc.roundCourierWeight(1.01, 0, 1), 2);
 
-  // JNE / J&T / Pos domestic divisor 6000 vs JTR Cargo divisor 4000
+  // JNE / J&T / Pos domestic divisor 6000 vs JNE JTR divisor 5000 (min 10 kg) vs Generic Cargo proxy divisor 4000
   const jneRes = calc.evaluateShipment({
     courier: 'jne', lengthCm: 40, widthCm: 30, heightCm: 20, actualKg: 2, tolerance: 0.3, packingKayu: false
   });
@@ -57,13 +57,34 @@ test('volumetric weight calculation, 0.30 kg IEEE-754 boundary, cargo divisor, a
   assert.equal(jneRes.baseWinner, 'volumetric');
   assert.equal(jneRes.finalRoundedKg, 4);
 
+  const jtrSmall = calc.evaluateShipment({
+    courier: 'jtr', lengthCm: 15, widthCm: 10, heightCm: 10, actualKg: 2, ratePerKg: 5000, packingKayu: false
+  });
+  assert.equal(jtrSmall.divisor, 5000);
+  assert.equal(jtrSmall.minKg, 10);
+  assert.equal(jtrSmall.finalRoundedKg, 10);
+  assert.equal(jtrSmall.finalCost, 50000);
+
+  const jtrVol = calc.evaluateShipment({
+    courier: 'jtr', lengthCm: 60, widthCm: 50, heightCm: 30, actualKg: 4, ratePerKg: 8000, packingKayu: false
+  });
+  assert.equal(jtrVol.baseVolumetricKg, 18);
+  assert.equal(jtrVol.finalRoundedKg, 18);
+  assert.equal(jtrVol.finalCost, 144000);
+
+  const jtrCliff = calc.evaluateShipment({
+    courier: 'jtr', lengthCm: 50, widthCm: 50, heightCm: 20.6, actualKg: 1, packingKayu: false
+  });
+  assert.equal(jtrCliff.effectiveTolMode, 'lt300');
+  assert.equal(jtrCliff.finalRoundedKg, 11);
+
   const cargoRes = calc.evaluateShipment({
     courier: 'cargo', lengthCm: 40, widthCm: 30, heightCm: 20, actualKg: 2, tolerance: 0.3, packingKayu: false
   });
   assert.equal(cargoRes.baseVolumetricKg, 6);
   assert.equal(cargoRes.finalRoundedKg, 6);
 
-  // Packing Kayu: JNE 2x multiplier
+  // Packing Kayu: JNE 2x proxy, J&T official +30% (min +3 kg), Pos crate margin (+8 cm & +2.5 kg), JNE PK1 sorted dims
   const jneKayu = calc.evaluateShipment({
     courier: 'jne', lengthCm: 40, widthCm: 30, heightCm: 20, actualKg: 2, ratePerKg: 10000, packingKayu: true
   });
@@ -72,7 +93,43 @@ test('volumetric weight calculation, 0.30 kg IEEE-754 boundary, cargo divisor, a
   assert.equal(jneKayu.finalRoundedKg, 8);
   assert.equal(jneKayu.finalCost, 80000);
 
-  // Packing Kayu: Pos Indonesia crate margin (+8 cm per side & +2.5 kg wood)
+  const jntKayuMin = calc.evaluateShipment({
+    courier: 'jnt', lengthCm: 20, widthCm: 15, heightCm: 10, actualKg: 2, ratePerKg: 10000, packingKayu: true
+  });
+  assert.equal(jntKayuMin.effectiveKayuMethod, 'jnt30');
+  assert.equal(jntKayuMin.finalActualKg, 5);
+  assert.equal(jntKayuMin.finalRoundedKg, 5);
+
+  const jntKayu30 = calc.evaluateShipment({
+    courier: 'jnt', lengthCm: 20, widthCm: 15, heightCm: 10, actualKg: 20, ratePerKg: 10000, packingKayu: true
+  });
+  assert.equal(jntKayu30.finalRoundedKg, 26);
+
+  const pk1A = calc.evaluateShipment({
+    courier: 'jne', lengthCm: 10, widthCm: 30, heightCm: 20, actualKg: 1.5, packingKayu: true, kayuMethod: 'jnePk1'
+  });
+  const pk1B = calc.evaluateShipment({
+    courier: 'jne', lengthCm: 30, widthCm: 20, heightCm: 10, actualKg: 1.5, packingKayu: true, kayuMethod: 'jnePk1'
+  });
+  assert.equal(pk1A.finalRoundedKg, 3);
+  assert.equal(pk1B.finalRoundedKg, 3);
+
+  // Monotonicity floor: adding PK1 wooden packing on JTR 130x130x130 never drops below 440 kg
+  const jtrFloor = calc.evaluateShipment({
+    courier: 'jtr', lengthCm: 130, widthCm: 130, heightCm: 130, actualKg: 10, packingKayu: true, kayuMethod: 'jnePk1'
+  });
+  assert.equal(jtrFloor.baseRoundedKg, 440);
+  assert.equal(jtrFloor.finalRoundedKg, 440);
+  assert.equal(jtrFloor.kayuFloorTriggered, true);
+  assert.equal(jtrFloor.handlingSurchargeIdr, 300000n);
+  assert.equal(jtrFloor.handlingSurchargeStatus, 'applied');
+
+  const jtr500 = calc.evaluateShipment({
+    courier: 'jtr', lengthCm: 10, widthCm: 10, heightCm: 10, actualKg: 500, packingKayu: false
+  });
+  assert.equal(jtr500.handlingSurchargeStatus, 'verify');
+  assert.equal(jtr500.handlingSurchargeIdr, 0n);
+
   const posKayu = calc.evaluateShipment({
     courier: 'pos', lengthCm: 30, widthCm: 20, heightCm: 10, actualKg: 1.5, packingKayu: true
   });
@@ -81,12 +138,52 @@ test('volumetric weight calculation, 0.30 kg IEEE-754 boundary, cargo divisor, a
   assert.equal(posKayu.finalActualKg, 4);
   assert.ok(posKayu.finalRoundedKg >= 4);
 
-  // Actual weight wins when heavier than volumetric
+  // Actual weight wins when heavier than volumetric (and J&T official 30x60x30 / 2.32 kg = 9 kg)
   const heavyRes = calc.evaluateShipment({
     courier: 'jnt', lengthCm: 20, widthCm: 15, heightCm: 10, actualKg: 3.4, packingKayu: false
   });
   assert.equal(heavyRes.baseWinner, 'actual');
   assert.equal(heavyRes.finalRoundedKg, 4);
+
+  const jntOfficial = calc.evaluateShipment({
+    courier: 'jnt', lengthCm: 30, widthCm: 60, heightCm: 30, actualKg: 2.32, packingKayu: false
+  });
+  assert.equal(jntOfficial.baseVolumetricKg, 9);
+  assert.equal(jntOfficial.finalRoundedKg, 9);
+
+  // ID-JNE-VOL-P1-001: trim hint must consider actual weight, minKg, and packingKayu
+  const trimBlocked = calc.evaluateShipment({
+    courier: 'jne', lengthCm: 35, widthCm: 25, heightCm: 20, actualKg: 2.8, packingKayu: false
+  });
+  assert.equal(trimBlocked.trimCmHint, 0);
+
+  const trimOk = calc.evaluateShipment({
+    courier: 'jne', lengthCm: 35, widthCm: 25, heightCm: 20, actualKg: 1.5, packingKayu: false
+  });
+  assert.ok(trimOk.trimCmHint > 0);
+  const trimmedRes = calc.evaluateShipment({
+    courier: 'jne', lengthCm: 35 - trimOk.trimCmHint, widthCm: 25, heightCm: 20, actualKg: 1.5, packingKayu: false
+  });
+  assert.ok(trimmedRes.finalRoundedKg < trimOk.finalRoundedKg);
+
+  // Non-destructive v1 -> v2 migration & lossless rollback projection guard
+  const mig = calc.migrateLegacyV1ToV2({
+    schemaVersion: 1, courier: 'cargo', lengthCm: 40, widthCm: 30, heightCm: 20, actualKg: 2, ratePerKg: 12000, packingKayu: false, tolerance: 0, kayuMethod: 'auto'
+  });
+  assert.equal(mig.courier, 'cargo');
+  assert.equal(mig.toleranceMode, 'strict');
+  assert.equal(calc.projectV2ToV1(mig).lossless, true);
+  assert.equal(calc.projectV2ToV1({ ...mig, courier: 'jtr' }).lossless, false);
+  assert.equal(calc.projectV2ToV1({ ...mig, toleranceMode: 'lt300' }).lossless, false);
+  assert.equal(calc.projectV2ToV1({ ...mig, kayuMethod: 'jnt30' }).lossless, false);
+
+  // Strict retraction rejects invalid inputs without silent fallback
+  const badLen = calc.evaluateShipmentStrict({ courier: 'jne', lengthCm: '-5', widthCm: '25', heightCm: '20', actualKg: '1.5', ratePerKg: '10000' });
+  assert.equal(badLen.ok, false);
+  assert.equal(badLen.errorField, 'lengthCm');
+  const badRate = calc.evaluateShipmentStrict({ courier: 'jne', lengthCm: '35', widthCm: '25', heightCm: '20', actualKg: '1.5', ratePerKg: '100.5' });
+  assert.equal(badRate.ok, false);
+  assert.equal(badRate.errorField, 'ratePerKg');
 });
 
 test('one portable file with same version, full license, and dual traffic whitelist', () => {

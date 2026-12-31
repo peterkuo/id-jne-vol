@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html data-region="ID" lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="author" content="TaiOne">
   <meta name="theme-color" content="#f5f3ec">
-  <meta name="description" content="Indonesian domestic courier volumetric weight calculator (JNE, J&amp;T Express, Pos Indonesia) — L×W×H/6000 vs actual weight, 0.30 kg rounding tolerance, and packing kayu surcharge.">
+  <meta name="description" content="Indonesian domestic courier volumetric weight calculator (JNE Reg/YES, JNE JTR, J&amp;T Express, Pos Indonesia, Cargo) — exact BigInt rounding, official wooden packing formulas, and offline support.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="ID JNE/J&amp;T Vol Weight">
-  <meta property="og:description" content="Calculate JNE, J&amp;T, and Pos Indonesia volumetric weight (L×W×H/6000), 0.30 kg rounding tolerance, and packing kayu surcharge offline.">
+  <meta property="og:description" content="Calculate JNE, JNE JTR, J&amp;T Express, and Pos Indonesia volumetric weight, exact 0.30 kg rounding rules, and packing kayu offline.">
   <title>ID JNE/J&amp;T Vol Weight</title>
   <!-- web:head -->
   <link rel="manifest" href="./manifest.webmanifest">
@@ -17,6 +17,8 @@
   <link rel="stylesheet" href="./style.css">
   <script defer src="./version.js"></script>
   <script defer src="./locales.js"></script>
+  <script defer src="./calc-kit.js"></script>
+  <script defer src="./calc-descriptor.js"></script>
   <script defer src="./calc.js"></script>
   <script defer src="./app.js"></script>
   <script defer src="./site.js"></script>
@@ -39,134 +41,155 @@
         </span>
       </div>
       <div class="top-actions">
-        <select id="language" aria-label="Language"></select>
         <button id="help" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
       </div>
     </header>
 
-    <section class="card hero-card" aria-live="polite">
-      <div class="hero-head">
-        <span class="label" data-text="heroLabel">Chargeable weight</span>
-        <span id="statusPill" class="status-pill" data-winner="volumetric">Volumetric wins</span>
-      </div>
-      <div class="hero-metric">
-        <output id="billableKg" dir="ltr">3 kg</output>
-        <span id="exactNote" class="sub-metric num"></span>
-      </div>
-      <div class="svg-wrap">
-        <svg id="compareSvg" viewBox="0 0 600 84" role="img" aria-label="Volumetric vs actual weight comparison"></svg>
-      </div>
-      <p id="tipBox" class="tip-box"></p>
-      <div class="hero-foot">
-        <span id="estCostLabel" class="muted" data-text="estCostLabel">Est. shipping</span>
-        <strong id="estCostValue" class="num" dir="ltr">Rp 30.000</strong>
-      </div>
-    </section>
+    <p id="lawWarning" class="notice-bar" role="status" hidden data-text="lawReviewNotice"></p>
+    <div id="conflictBar" class="notice-bar" role="alert" hidden>
+      <span data-text="storageConflict"></span>
+      <button id="reloadLatest" type="button" class="btn-inline" data-text="reloadLatest">Reload latest</button>
+    </div>
 
-    <section class="card controls-card">
-      <div class="field">
-        <span class="label" data-text="courierLabel">Courier &amp; divisor</span>
-        <div class="courier-grid" role="group">
-          <button type="button" class="seg-btn" data-courier="jne">
-            <strong data-text="courierJne">JNE Reg / YES</strong>
-            <small data-text="courierJneSub">÷ 6000 · ±0.3 kg</small>
-          </button>
-          <button type="button" class="seg-btn" data-courier="jnt">
-            <strong data-text="courierJnt">J&amp;T Express</strong>
-            <small data-text="courierJntSub">÷ 6000 · ±0.3 kg</small>
-          </button>
-          <button type="button" class="seg-btn" data-courier="pos">
-            <strong data-text="courierPos">Pos Indonesia</strong>
-            <small data-text="courierPosSub">÷ 6000 · ±0.3 kg</small>
-          </button>
-          <button type="button" class="seg-btn" data-courier="cargo">
-            <strong data-text="courierCargo">JTR / Cargo</strong>
-            <small data-text="courierCargoSub">÷ 4000 · ±0.3 kg</small>
-          </button>
+    <div class="workbench">
+      <section class="card hero-card" aria-live="polite">
+        <div class="hero-head">
+          <span class="label" data-text="heroLabel">Chargeable weight</span>
+          <span id="statusPill" class="status-pill" data-winner="volumetric">Volumetric wins</span>
         </div>
-      </div>
+        <div class="hero-metric">
+          <output id="billableKg" dir="ltr">3 kg</output>
+          <span id="exactNote" class="sub-metric num"></span>
+        </div>
+        <div class="svg-wrap">
+          <div class="chart-meta">
+            <span id="chartBaseTag" hidden data-text="chartBaseLabel">Base (uncrated) comparison</span>
+            <span class="chart-legend"><span data-text="chartLegendTol">dashed: tolerance</span> · <span data-text="chartLegendTier">solid: kg tier</span></span>
+          </div>
+          <svg id="compareSvg" viewBox="0 0 420 108" role="img" aria-label="Volumetric vs actual weight comparison"></svg>
+        </div>
+        <p id="tipBox" class="tip-box"></p>
+        <p id="kayuFloorNote" class="sub-note" hidden></p>
+        <p id="surchargeNote" class="sub-note" hidden></p>
+        <p id="crateRefNote" class="sub-note muted" hidden></p>
 
-      <div class="field">
-        <div class="label-row">
-          <span class="label" data-text="dimsLabel">Box dimensions (cm)</span>
-          <div class="preset-row" role="group" aria-label="Box presets">
-            <button type="button" class="pill-sm" data-box="20x15x10">20×15×10</button>
-            <button type="button" class="pill-sm" data-box="35x25x20">35×25×20</button>
-            <button type="button" class="pill-sm" data-box="45x35x30">45×35×30</button>
+        <div class="breakdown-grid">
+          <div class="bd-cell">
+            <span data-text="bdVol">Volumetric</span>
+            <strong id="bdVol" class="num" dir="ltr">0.00 kg</strong>
+          </div>
+          <div class="bd-cell">
+            <span data-text="bdActual">Actual</span>
+            <strong id="bdActual" class="num" dir="ltr">0.00 kg</strong>
+          </div>
+          <div class="bd-cell">
+            <span data-text="bdBase">Base rounded</span>
+            <strong id="bdBase" class="num" dir="ltr">0 kg</strong>
+          </div>
+          <div class="bd-cell">
+            <span data-text="bdFinal">Final billable</span>
+            <strong id="bdFinal" class="num accent-text" dir="ltr">0 kg</strong>
           </div>
         </div>
-        <div class="dims-grid">
-          <div class="dim-cell">
-            <label for="lenCm" class="muted" data-text="lenLabel">L (cm)</label>
-            <input id="lenCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="35">
-          </div>
-          <div class="dim-cell">
-            <label for="widCm" class="muted" data-text="widLabel">W (cm)</label>
-            <input id="widCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="25">
-          </div>
-          <div class="dim-cell">
-            <label for="heiCm" class="muted" data-text="heiLabel">H (cm)</label>
-            <input id="heiCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="20">
-          </div>
-        </div>
-      </div>
 
-      <div class="num-grid">
+        <div class="hero-foot">
+          <span id="estCostLabel" class="muted" data-text="estCostLabel">Est. shipping</span>
+          <strong id="estCostValue" class="num" dir="ltr">Rp 30.000</strong>
+        </div>
+
+        <div class="action-row">
+          <button id="copySummary" type="button" class="btn-secondary">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span data-text="copySummary">Copy summary</span>
+          </button>
+          <button id="resetBtn" type="button" class="btn-ghost" data-text="reset">Reset</button>
+        </div>
+        <p id="disclaimerShort" class="disclaimer" data-text="disclaimerShort"></p>
+      </section>
+
+      <section class="card controls-card">
         <div class="field">
-          <label for="actualKg" class="label" data-text="actualLabel">Actual weight (kg)</label>
-          <div class="stepper">
-            <button id="actDown" type="button" aria-label="-0.5 kg">−0.5</button>
-            <input id="actualKg" type="number" inputmode="decimal" min="0.1" max="1000" step="0.1" value="1.5">
-            <button id="actUp" type="button" aria-label="+0.5 kg">+0.5</button>
+          <span class="label" data-text="courierLabel">Courier &amp; divisor</span>
+          <div class="courier-grid" role="group">
+            <button type="button" class="seg-btn" data-courier="jne">
+              <strong data-text="courierJne">JNE Reg/YES</strong>
+              <small data-text="courierJneSub">÷6000 · ≤0.3 kg*</small>
+            </button>
+            <button type="button" class="seg-btn" data-courier="jnt">
+              <strong data-text="courierJnt">J&amp;T Express</strong>
+              <small data-text="courierJntSub">÷6000 · +30%</small>
+            </button>
+            <button type="button" class="seg-btn" data-courier="pos">
+              <strong data-text="courierPos">Pos ID</strong>
+              <small data-text="courierPosSub">÷6000 · ≤0.3 kg</small>
+            </button>
+            <button type="button" class="seg-btn" data-courier="jtr">
+              <strong data-text="courierJtr">JNE JTR</strong>
+              <small data-text="courierJtrSub">÷5000 · min 10 kg</small>
+            </button>
+            <button type="button" class="seg-btn" data-courier="cargo">
+              <strong data-text="courierCargo">Cargo*</strong>
+              <small data-text="courierCargoSub">÷4000 · proxy</small>
+            </button>
           </div>
         </div>
 
         <div class="field">
-          <label for="ratePerKg" class="label" data-text="rateLabel">Rate / kg (IDR)</label>
-          <div class="stepper">
-            <button id="rateDown" type="button" aria-label="-5000">−5k</button>
-            <input id="ratePerKg" type="number" inputmode="numeric" min="0" max="5000000" step="1000" value="10000">
-            <button id="rateUp" type="button" aria-label="+5000">+5k</button>
+          <div class="label-row">
+            <span class="label" data-text="dimsLabel">Box dimensions (cm)</span>
+            <div class="preset-row" role="group" aria-label="Box presets">
+              <button type="button" class="pill-sm" data-box="20x15x10">20×15×10</button>
+              <button type="button" class="pill-sm" data-box="35x25x20">35×25×20</button>
+              <button type="button" class="pill-sm" data-box="45x35x30">45×35×30</button>
+            </div>
+          </div>
+          <div class="dims-grid">
+            <div class="dim-cell">
+              <label for="lenCm" class="muted" data-text="lenLabel">L (cm)</label>
+              <input id="lenCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="35">
+            </div>
+            <div class="dim-cell">
+              <label for="widCm" class="muted" data-text="widLabel">W (cm)</label>
+              <input id="widCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="25">
+            </div>
+            <div class="dim-cell">
+              <label for="heiCm" class="muted" data-text="heiLabel">H (cm)</label>
+              <input id="heiCm" type="number" inputmode="decimal" min="1" max="500" step="0.5" value="20">
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="field">
-        <span class="label" data-text="packingLabel">Packing mode</span>
-        <div class="mode-row" role="group">
-          <button type="button" class="mode-btn" data-kayu="false" data-text="packingStd">Standard (Bubble / Poly)</button>
-          <button type="button" class="mode-btn" data-kayu="true" data-text="packingKayu">Packing Kayu (Wooden Crate)</button>
-        </div>
-      </div>
+        <div class="num-grid">
+          <div class="field">
+            <label for="actualKg" class="label" data-text="actualLabel">Actual weight (kg)</label>
+            <div class="stepper">
+              <button id="actDown" type="button" aria-label="-0.5 kg">−0.5</button>
+              <input id="actualKg" type="number" inputmode="decimal" min="0.1" max="1000" step="0.1" value="1.5">
+              <button id="actUp" type="button" aria-label="+0.5 kg">+0.5</button>
+            </div>
+          </div>
 
-      <div class="breakdown-grid">
-        <div class="bd-cell">
-          <span data-text="bdVol">Volumetric</span>
-          <strong id="bdVol" class="num" dir="ltr">0.00 kg</strong>
+          <div class="field">
+            <label for="ratePerKg" class="label" data-text="rateLabel">Rate / kg (IDR)</label>
+            <div class="stepper">
+              <button id="rateDown" type="button" aria-label="-5000">−5k</button>
+              <input id="ratePerKg" type="number" inputmode="numeric" min="0" max="5000000" step="1000" value="10000">
+              <button id="rateUp" type="button" aria-label="+5000">+5k</button>
+            </div>
+          </div>
         </div>
-        <div class="bd-cell">
-          <span data-text="bdActual">Actual</span>
-          <strong id="bdActual" class="num" dir="ltr">0.00 kg</strong>
-        </div>
-        <div class="bd-cell">
-          <span data-text="bdBase">Base rounded</span>
-          <strong id="bdBase" class="num" dir="ltr">0 kg</strong>
-        </div>
-        <div class="bd-cell">
-          <span data-text="bdFinal">Final billable</span>
-          <strong id="bdFinal" class="num accent-text" dir="ltr">0 kg</strong>
-        </div>
-      </div>
 
-      <div class="action-row">
-        <button id="copySummary" type="button" class="btn-secondary">
-          <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span data-text="copySummary">Copy summary</span>
-        </button>
-        <button id="resetBtn" type="button" class="btn-ghost" data-text="reset">Reset</button>
-      </div>
-      <p id="disclaimerShort" class="disclaimer" data-text="disclaimerShort"></p>
-    </section>
+        <p id="fieldError" class="field-error" role="alert" hidden></p>
+
+        <div class="field">
+          <span class="label" data-text="packingLabel">Packing mode</span>
+          <div class="mode-row" role="group">
+            <button type="button" class="mode-btn" data-kayu="false" data-text="packingStd">Standard (Bubble / Poly)</button>
+            <button type="button" class="mode-btn" data-kayu="true" data-text="packingKayu">Packing Kayu (Wooden Crate)</button>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <dialog aria-labelledby="guide">
@@ -174,14 +197,17 @@
       <h2 id="guide" data-text="help">Help &amp; Courier Rules</h2>
       <button id="close" aria-label="Close">×</button>
     </form>
+    <select id="language" aria-label="Language"></select>
 
     <button id="share" type="button" data-text="share">Share</button>
 
     <section class="help-section">
       <h3 data-text="roundingHeading">Rounding Tolerance Rule</h3>
       <div class="rule-list" role="group">
-        <button type="button" class="rule-btn" data-rounding="0.3" data-text="roundingTol30">0.30 kg Tolerance</button>
-        <button type="button" class="rule-btn" data-rounding="0" data-text="roundingStrict">Strict Ceil</button>
+        <button type="button" class="rule-btn" data-rounding="auto" data-text="roundingAuto">Courier Default</button>
+        <button type="button" class="rule-btn" data-rounding="lte300" data-text="roundingTol30">≤ 0.30 kg Tolerance</button>
+        <button type="button" class="rule-btn" data-rounding="lt300" data-text="roundingLt30">&lt; 0.30 kg Strict (JTR)</button>
+        <button type="button" class="rule-btn" data-rounding="strict" data-text="roundingStrict">Strict Ceil</button>
       </div>
       <p data-text="roundingNote"></p>
     </section>
@@ -192,6 +218,10 @@
         <button type="button" class="rule-btn" data-kayu-method="auto" data-text="kayuAuto">Courier Default</button>
         <button type="button" class="rule-btn" data-kayu-method="double" data-text="kayuDouble">2× Multiplier</button>
         <button type="button" class="rule-btn" data-kayu-method="crate" data-text="kayuCrate">Crate Margin</button>
+        <button type="button" class="rule-btn" data-kayu-method="jnt30" data-text="kayuJnt30">J&amp;T Official</button>
+        <button type="button" class="rule-btn" data-kayu-method="jnePk1" data-text="kayuPk1">JNE PK1</button>
+        <button type="button" class="rule-btn" data-kayu-method="jnePk2" data-text="kayuPk2">JNE PK2</button>
+        <button type="button" class="rule-btn" data-kayu-method="jnePk3" data-text="kayuPk3">JNE PK3</button>
       </div>
       <p data-text="kayuNote"></p>
     </section>
